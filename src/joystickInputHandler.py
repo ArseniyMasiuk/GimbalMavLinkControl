@@ -61,7 +61,7 @@ class JoystickInputHandler:
             self._notify(JoystickEvents.LEFT_STICK, self.axis_state[0], self.axis_state[1])
         
         # Grouping Logic: Right Stick (Axes 3 and 4)
-        elif event.axis in (3, 4):
+        elif event.axis in (2, 3):
             self._notify(JoystickEvents.RIGHT_STICK, self.axis_state[3], self.axis_state[4])
 
     def _on_button_down(self, event):
