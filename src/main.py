@@ -9,7 +9,7 @@ class MainLoopManager:
     def __init__(self):
         self.vehicle = VehicleControl()
         self.joystick = JoystickInputHandler()
-        self.connection_string = "tcp:127.0.0.1:5763"
+        self.connection_string = "COM15"
 
     def start(self):
         connect_result = self.vehicle.connect(self.connection_string)
@@ -18,7 +18,7 @@ class MainLoopManager:
             logging.error(f"Failed to connect to {self.connection_string}")
             return False
 
-        self.vehicle.set_mavlink_targeting_mount_mode()
+        # self.vehicle.set_mavlink_targeting_mount_mode()
         
         # Start the joystick listener
         self.joystick.start_listening()
@@ -36,7 +36,7 @@ class MainLoopManager:
         logging.info("Shutdown complete.")
 
     def left_stick_input_event(self, x, y):
-        # logging.info(f"Callback: got ccordinates [{x}:{y}]")
+        logging.info(f"Callback: got ccordinates [{x}:{y}]")
         self.vehicle.send_gimbal_rate(x, y)
 
 async def main():

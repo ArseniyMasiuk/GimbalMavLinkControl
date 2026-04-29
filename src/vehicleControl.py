@@ -13,9 +13,9 @@ class VehicleControl:
     async def __del__(self):
         await self.disconnect()
     
-    def connect(self, connection_string):
+    def connect(self, connection_string, baud = 460800):
         logging.info(f'Connecting to {connection_string}')
-        self.vehicle = mavutil.mavlink_connection(connection_string)
+        self.vehicle = mavutil.mavlink_connection(connection_string, baud=baud)
 
         # IMPORTANT: Some flight stacks won't send heartbeats until they receive one
         self.vehicle.mav.heartbeat_send(mavutil.mavlink.MAV_TYPE_GCS,
@@ -131,26 +131,36 @@ class VehicleControl:
 
     def set_mavlink_targeting_mount_mode(self):
         self.set_mount_mode(4)
+        # self.take_control()
 
     def set_rc_targeting_mount_mode(self):
         self.set_mount_mode(3)
 
-    def send_gimbal_rate(self, pitch_rate_multiplier, yaw_rate_multiplier):
-        # Only send movement commands if we are in MAVLink mode
-        if self.gimbal_controller.current_mount_mode == GimbalControlSource.MAVLINK_TARGETING:
+    def send_gimbal_rate(self, yaw_rate_multiplier, pitch_rate_multiplier):
+        # Only send movement commands if we are in MAVLink mode - gemini
+        # in official docs https://ardupilot.org/dev/docs/mavlink-gimbal-mount.html
+        # about MAV_CMD_DO_MOUNT_CONTROL for mavlink mode says it is not necessary  
+        # if self.gimbal_controller.current_mount_mode == GimbalControlSource.MAVLINK_TARGETING:
 
             # values from controller sould be in the range from -1 to 1
             # so here we have linear dependency between stick movement and top gimbal angle speed
             pitch_rate = pitch_rate_multiplier * self.gimbal_controller.gimbal_pitch_speed
             yaw_rate = yaw_rate_multiplier * self.gimbal_controller.gimbal_yaw_speed
 
+            logging.info(f"pitch rate {pitch_rate}, yaw rate {yaw_rate}")
+
             self.vehicle.mav.command_long_send(
                 self.vehicle.target_system,
                 self.vehicle.target_component,
                 mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
                 0,
-                pitch_rate, yaw_rate,
-                float('nan'), float('nan'), 0, 0, 0
+                float('nan'),   # angle in deg
+                float('nan'),   # angle in deg
+                pitch_rate,     # deg/s
+                yaw_rate,       # deg/s
+                0,
+                0,
+                0
             )
 
     def set_mount_mode(self, mode):
@@ -170,6 +180,44 @@ class VehicleControl:
         current_mount_mode = mode
         mode_name = "MAVLink" if mode == 4 else "RC"
         logging.info(f"Switched to {mode_name} Targeting Mode")
+
+
+    def send_gimbal_lock_command(self, pitch_rate=0.0, yaw_rate=0.0):
+        """
+        Sends a command to move the gimbal while forcing it into LOCK mode.
+        """
+        GIMBAL_MANAGER_FLAGS_YAW_LOCK = 16
+
+        self.vehicle.mav.command_long_send(
+            self.vehicle.target_system,
+            self.vehicle.target_component,
+            mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
+            0,              # Confirmation
+            pitch_rate,     # Param 1: Pitch rate (deg/s)
+            yaw_rate,       # Param 2: Yaw rate (deg/s)
+            float('nan'),   # Param 3: Pitch (NaN for rate mode)
+            float('nan'),   # Param 4: Yaw (NaN for rate mode)
+            GIMBAL_MANAGER_FLAGS_YAW_LOCK, # Param 5: FLAG SET TO LOCK (16)
+            0,              # Param 6: Gimbal ID
+            0               # Param 7: Gimbal Manager ID
+        )
+        logging.info("Set LOCK mode")
+
+    def take_control(self):
+        """
+        Explicitly request gimbal control from the ArduPilot Gimbal Manager.
+        """
+        self.vehicle.mav.command_long_send(
+            self.vehicle.target_system,
+            self.vehicle.target_component,
+            mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE,
+            0,
+            1,  # Sys ID of the new manager (your script/GCS)
+            1,  # Comp ID of the new manager
+            -1, # Gimbal ID (-1 for all/first)
+            0, 0, 0, 0
+        )
+        logging.info("Control requested from Gimbal Manager")
 
 # ============================================================================================================
 
