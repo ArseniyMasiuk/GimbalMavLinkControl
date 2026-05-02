@@ -11,8 +11,8 @@ class GimbalControlSource(IntEnum):
 
 class GimbalMountController:
     def __init__(self):
-        self.gimbal_pitch_speed = 15
-        self.gimbal_yaw_speed = 15
+        self.gimbal_pitch_speed = 30
+        self.gimbal_yaw_speed = 30
 
         self.current_mount_mode = GimbalControlSource.RC_TARGETING 
 
