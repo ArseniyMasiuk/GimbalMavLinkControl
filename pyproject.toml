@@ -5,6 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "colorama>=0.4.6",
     "mavproxy>=1.8.74",
     "pygame>=2.6.1",
     "siyi-sdk",

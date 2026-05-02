@@ -68,7 +68,7 @@ class VehicleControl:
     def process_message(self, msg, callback):
         """Route message to dedicated handler."""
         message_type = msg.get_type()
-        logging.debug(f'VehicleControl:process_message: got message with type {message_type}')
+        logging.debug(f'Got message with type {message_type}')
 
         match message_type:
             case 'VFR_HUD':
@@ -90,8 +90,12 @@ class VehicleControl:
                 lat, lon = self.handle_GPS_message(msg)
                 callback(lat, lon)
                 return
+            
+            case 'RC_CHANNELS' :
+                array_of_rc_channels = self.handle_rc_channels_message(msg)
+                callback(array_of_rc_channels)
 
-            case _: logging.error(f"VehicleControl Error: No handler for such message {message_type}")
+            case _: logging.error(f"No handler for such message {message_type}")
 
     def handle_GPS_message(self, msg):
          '''This method accepts 'GLOBAL_POSITION_INT' | 'GPS_RAW_INT' messages, the second one is a raw data from GPS'''
@@ -124,9 +128,18 @@ class VehicleControl:
               
            return yaw_deg
         
-        logging.error(f'VehicleControl:handle_attitude_message Error: message is invalid')
+        logging.error(f'Attitude message is invalid')
         return 0
-
+    
+    def handle_rc_channels_message(self, rc_channels_msg):
+        if rc_channels_msg:
+            msg_dict = rc_channels_msg.to_dict()
+    
+            channels = [msg_dict.get(f'chan{i}_raw', 0) for i in range(1, 17)]
+    
+            for index, value in enumerate(channels, start=1):
+                print(f"Channel {index}: {value}")
+            
 # ============================================================================================================
 
     def set_mavlink_targeting_mount_mode(self):
