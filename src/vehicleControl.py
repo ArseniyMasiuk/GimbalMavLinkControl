@@ -2,13 +2,11 @@ import math
 import asyncio
 import logging
 from pymavlink import mavutil
-from gimbalMountController import GimbalMountController, GimbalControlSource
 
 class VehicleControl:
     def __init__(self):
         self.subscribers = {}
         self.heart_beat_timeout = 30 # in seconds
-        self.gimbal_controller = GimbalMountController()
 
     async def __del__(self):
         await self.disconnect()
@@ -27,6 +25,8 @@ class VehicleControl:
         if heartbeat_message:
             logging.info(f"Connected to System {self.vehicle.target_system}, Component {self.vehicle.target_component}")
             self.watch_connection_task = asyncio.create_task(self.listen_to_the_messages())
+
+            self.setup_minimal_stream()
             return True
         
         logging.error(f'No heartbeat detected from {connection_string} after {self.heart_beat_timeout} seconds')
@@ -53,22 +53,24 @@ class VehicleControl:
 
     async def listen_to_the_messages(self):
         """Main cycle of buffer handler"""
+
+        logging.debug('Starting listening to the MavLink messages')
         while True:
             msg = self.vehicle.recv_msg()
             if msg:
-                # print(f'received message with type: {msg.get_type()}')
+                logging.debug(f'received message with type: {msg.get_type()}')
                 msg_type = msg.get_type()
                 if msg_type in self.subscribers:
                     for callback in self.subscribers[msg_type]:
-                        self.process_message(msg, callback)
+                        await self.process_message(msg, callback)
             
             # give some time for the rest of the app
             await asyncio.sleep(0.01)
 
-    def process_message(self, msg, callback):
+    async def process_message(self, msg, callback):
         """Route message to dedicated handler."""
         message_type = msg.get_type()
-        logging.debug(f'Got message with type {message_type}')
+        logging.debug(f'Processing message with type: {message_type}')
 
         match message_type:
             case 'VFR_HUD':
@@ -92,8 +94,8 @@ class VehicleControl:
                 return
             
             case 'RC_CHANNELS' :
-                array_of_rc_channels = self.handle_rc_channels_message(msg)
-                callback(array_of_rc_channels)
+                channels_map = self.handle_rc_channels_message(msg)
+                await callback(channels_map)
 
             case _: logging.error(f"No handler for such message {message_type}")
 
@@ -133,149 +135,71 @@ class VehicleControl:
     
     def handle_rc_channels_message(self, rc_channels_msg):
         if rc_channels_msg:
-            msg_dict = rc_channels_msg.to_dict()
-    
-            channels = [msg_dict.get(f'chan{i}_raw', 0) for i in range(1, 17)]
-    
-            for index, value in enumerate(channels, start=1):
-                print(f"Channel {index}: {value}")
-            
-# ============================================================================================================
+           rc_map = {i: getattr(rc_channels_msg, f'chan{i}_raw') for i in range(1, 17)}
 
-    def set_mavlink_targeting_mount_mode(self):
-        self.set_mount_mode(4)
-        # self.take_control()
+           return rc_map
 
-    def set_rc_targeting_mount_mode(self):
-        self.set_mount_mode(3)
+    def setup_minimal_stream(self):
+        # 1. List of common unwanted message IDs to disable
+        unwanted_messages = [
+            mavutil.mavlink.MAVLINK_MSG_ID_ATTITUDE,       # ID: 30
+            mavutil.mavlink.MAVLINK_MSG_ID_VFR_HUD,        # ID: 74
+            mavutil.mavlink.MAVLINK_MSG_ID_SYS_STATUS,     # ID: 1
+            mavutil.mavlink.MAVLINK_MSG_ID_POWER_STATUS,   # ID: 125
+            mavutil.mavlink.MAVLINK_MSG_ID_RAW_IMU,        # ID: 27
+            mavutil.mavlink.MAVLINK_MSG_ID_SCALED_IMU2,    # ID: 116
+            mavutil.mavlink.MAVLINK_MSG_ID_SCALED_PRESSURE,# ID: 29
+            mavutil.mavlink.MAVLINK_MSG_ID_GPS_RAW_INT,    # ID: 24
+            mavutil.mavlink.MAVLINK_MSG_ID_NAV_CONTROLLER_OUTPUT, # ID: 62
+            mavutil.mavlink.MAVLINK_MSG_ID_MISSION_CURRENT, # ID: 42
 
-    def send_gimbal_rate(self, yaw_rate_multiplier, pitch_rate_multiplier):
-        # Only send movement commands if we are in MAVLink mode - gemini
-        # in official docs https://ardupilot.org/dev/docs/mavlink-gimbal-mount.html
-        # about MAV_CMD_DO_MOUNT_CONTROL for mavlink mode says it is not necessary  
-        # if self.gimbal_controller.current_mount_mode == GimbalControlSource.MAVLINK_TARGETING:
+            # Messages you specifically mentioned
+            mavutil.mavlink.MAVLINK_MSG_ID_AOA_SSA,              # ID: 11020 (Angle of Attack/Side Slip)
+            mavutil.mavlink.MAVLINK_MSG_ID_AHRS,                 # ID: 163 (ArduPilot specific AHRS)
+            mavutil.mavlink.MAVLINK_MSG_ID_GLOBAL_POSITION_INT,  # ID: 33
+            mavutil.mavlink.MAVLINK_MSG_ID_SERVO_OUTPUT_RAW,     # ID: 36
+            mavutil.mavlink.MAVLINK_MSG_ID_GPS2_RAW,             # ID: 124
+            mavutil.mavlink.MAVLINK_MSG_ID_WIND,                 # ID: 168
+            mavutil.mavlink.MAVLINK_MSG_ID_SYSTEM_TIME,          # ID: 2
 
-            # values from controller sould be in the range from -1 to 1
-            # so here we have linear dependency between stick movement and top gimbal angle speed
-            pitch_rate = pitch_rate_multiplier * self.gimbal_controller.gimbal_pitch_speed
-            yaw_rate = yaw_rate_multiplier * self.gimbal_controller.gimbal_yaw_speed
+            mavutil.mavlink.MAVLINK_MSG_ID_TERRAIN_REPORT,            # ID: 136
+            mavutil.mavlink.MAVLINK_MSG_ID_GIMBAL_DEVICE_ATTITUDE_STATUS, # ID: 285
+            mavutil.mavlink.MAVLINK_MSG_ID_EKF_STATUS_REPORT,         # ID: 193
+            mavutil.mavlink.MAVLINK_MSG_ID_VIBRATION,                 # ID: 241
+            mavutil.mavlink.MAVLINK_MSG_ID_BATTERY_STATUS,            # ID: 147
+            mavutil.mavlink.MAVLINK_MSG_ID_MCU_STATUS,                # ID: 11039
+            295,  # MAVLINK_MSG_ID_TARGET_ABSOLUTE (UNKNOWN_295)
 
-            logging.info(f"pitch rate {pitch_rate}, yaw rate {yaw_rate}")
+            mavutil.mavlink.MAVLINK_MSG_ID_TIMESYNC,                  # ID: 111
+            mavutil.mavlink.MAVLINK_MSG_ID_MEMINFO,                   # ID: 152
+        ]
 
+        print("Disabling unwanted messages...")
+        for msg_id in unwanted_messages:
             self.vehicle.mav.command_long_send(
-                self.vehicle.target_system,
-                self.vehicle.target_component,
-                mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
-                0,
-                float('nan'),   # angle in deg
-                float('nan'),   # angle in deg
-                pitch_rate,     # deg/s
-                yaw_rate,       # deg/s
-                0,
-                0,
-                0
+                self.vehicle.target_system, self.vehicle.target_component,
+                mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+                msg_id, 
+                -1, # -1 disables the message
+                0, 0, 0, 0, 0
             )
 
-    def set_mount_mode(self, mode):
-        """
-        MAV_CMD_DO_MOUNT_CONTROL (205)
-        Param 1-3: Pitch, Roll, Yaw (used if mode is absolute)
-        Param 7: Mount Mode (3=RC, 4=MAVLink)
-        """
+        # 2. Set RC_CHANNELS (ID 65) to 10Hz (100,000 us)
+        print("Setting RC_CHANNELS to 10Hz...")
         self.vehicle.mav.command_long_send(
-            self.vehicle.target_system,
-            self.vehicle.target_component,
-            mavutil.mavlink.MAV_CMD_DO_MOUNT_CONTROL,
-            0,
-            0, 0, 0, 0, 0, 0, 
-            mode  # Param 7: The Mode
+            self.vehicle.target_system, self.vehicle.target_component,
+            mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+            mavutil.mavlink.MAVLINK_MSG_ID_RC_CHANNELS, 
+            100000, # 100ms = 10Hz
+            0, 0, 0, 0, 0
         )
-        current_mount_mode = mode
-        mode_name = "MAVLink" if mode == 4 else "RC"
-        logging.info(f"Switched to {mode_name} Targeting Mode")
 
-
-    def send_gimbal_lock_command(self, pitch_rate=0.0, yaw_rate=0.0):
-        """
-        Sends a command to move the gimbal while forcing it into LOCK mode.
-        """
-        GIMBAL_MANAGER_FLAGS_YAW_LOCK = 16
-
+        # 3. Ensure HEARTBEAT (ID 0) stays active at 1Hz (1,000,000 us)
         self.vehicle.mav.command_long_send(
-            self.vehicle.target_system,
-            self.vehicle.target_component,
-            mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
-            0,              # Confirmation
-            pitch_rate,     # Param 1: Pitch rate (deg/s)
-            yaw_rate,       # Param 2: Yaw rate (deg/s)
-            float('nan'),   # Param 3: Pitch (NaN for rate mode)
-            float('nan'),   # Param 4: Yaw (NaN for rate mode)
-            GIMBAL_MANAGER_FLAGS_YAW_LOCK, # Param 5: FLAG SET TO LOCK (16)
-            0,              # Param 6: Gimbal ID
-            0               # Param 7: Gimbal Manager ID
+            self.vehicle.target_system, self.vehicle.target_component,
+            mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+            mavutil.mavlink.MAVLINK_MSG_ID_HEARTBEAT, 
+            1000000, 
+            0, 0, 0, 0, 0
         )
-        logging.info("Set LOCK mode")
-
-    def take_control(self):
-        """
-        Explicitly request gimbal control from the ArduPilot Gimbal Manager.
-        """
-        self.vehicle.mav.command_long_send(
-            self.vehicle.target_system,
-            self.vehicle.target_component,
-            mavutil.mavlink.MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE,
-            0,
-            1,  # Sys ID of the new manager (your script/GCS)
-            1,  # Comp ID of the new manager
-            -1, # Gimbal ID (-1 for all/first)
-            0, 0, 0, 0
-        )
-        logging.info("Control requested from Gimbal Manager")
-
-# ============================================================================================================
-
-    def set_NED_location(self, x, y, z, yaw_deg):
-        """
-        Sends command to hold local possition and heading
-        x, y, z - in meters (NED: North, Eash, Down, z must be negative for the height)
-        yaw_deg — angle in degrees (0-360)
-        """
-        # this operation is done only in GUIDED mode
-        self.set_mode("GUIDED")
-
-        type_mask = (
-            mavutil.mavlink.POSITION_TARGET_TYPEMASK_VX_IGNORE |
-            mavutil.mavlink.POSITION_TARGET_TYPEMASK_VY_IGNORE |
-            mavutil.mavlink.POSITION_TARGET_TYPEMASK_VZ_IGNORE |
-            mavutil.mavlink.POSITION_TARGET_TYPEMASK_AX_IGNORE |
-            mavutil.mavlink.POSITION_TARGET_TYPEMASK_AY_IGNORE |
-            mavutil.mavlink.POSITION_TARGET_TYPEMASK_AZ_IGNORE |
-            mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE
-        )
-
-        self.vehicle.mav.set_position_target_local_ned_send(
-            0,                              # time_boot_ms (не використовується)
-            self.vehicle.target_system,       # target_system
-            self.vehicle.target_component,    # target_component
-            mavutil.mavlink.MAV_FRAME_LOCAL_NED, # Система координат (від вашого опт. модуля)
-            type_mask,
-            x, y, z,                        # position in meters
-            0, 0, 0,                        # velocity (ignored by bit mask)
-            0, 0, 0,                        # acceleration (ignored by bit mask)
-            math.radians(yaw_deg),          # Yaw in radians
-            0                               # Yaw Rate (ignored by bit mask)
-        )
-
-    def get_vehicle_modes(self):
-        return self.vehicle.mode_mapping().keys()
-    
-    def set_mode(self, mode):
-        if mode not in self.vehicle.mode_mapping() :
-            logging.error(f'VehicleControl:set_mode: Mode \'{mode}\' does not exist.')
-            return
-    
-        self.vehicle.mav.set_mode_send(self.vehicle.target_system,
-                                  mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
-                                  self.vehicle.mode_mapping()[mode])
-        
-        logging.debug(f'VehicleControl:set_mode: Set mode ({mode}) message sent')
+        print("Stream configuration complete.")
