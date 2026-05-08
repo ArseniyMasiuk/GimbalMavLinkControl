@@ -140,7 +140,6 @@ class VehicleControl:
            return rc_map
 
     def setup_minimal_stream(self):
-        # 1. List of common unwanted message IDs to disable
         unwanted_messages = [
             mavutil.mavlink.MAVLINK_MSG_ID_ATTITUDE,       # ID: 30
             mavutil.mavlink.MAVLINK_MSG_ID_VFR_HUD,        # ID: 74
@@ -153,7 +152,6 @@ class VehicleControl:
             mavutil.mavlink.MAVLINK_MSG_ID_NAV_CONTROLLER_OUTPUT, # ID: 62
             mavutil.mavlink.MAVLINK_MSG_ID_MISSION_CURRENT, # ID: 42
 
-            # Messages you specifically mentioned
             mavutil.mavlink.MAVLINK_MSG_ID_AOA_SSA,              # ID: 11020 (Angle of Attack/Side Slip)
             mavutil.mavlink.MAVLINK_MSG_ID_AHRS,                 # ID: 163 (ArduPilot specific AHRS)
             mavutil.mavlink.MAVLINK_MSG_ID_GLOBAL_POSITION_INT,  # ID: 33
@@ -174,7 +172,7 @@ class VehicleControl:
             mavutil.mavlink.MAVLINK_MSG_ID_MEMINFO,                   # ID: 152
         ]
 
-        print("Disabling unwanted messages...")
+        logging.info("Disabling unwanted messages...")
         for msg_id in unwanted_messages:
             self.vehicle.mav.command_long_send(
                 self.vehicle.target_system, self.vehicle.target_component,
@@ -184,8 +182,7 @@ class VehicleControl:
                 0, 0, 0, 0, 0
             )
 
-        # 2. Set RC_CHANNELS (ID 65) to 10Hz (100,000 us)
-        print("Setting RC_CHANNELS to 10Hz...")
+        logging.info("Setting RC_CHANNELS to 10Hz...")
         self.vehicle.mav.command_long_send(
             self.vehicle.target_system, self.vehicle.target_component,
             mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
@@ -194,7 +191,6 @@ class VehicleControl:
             0, 0, 0, 0, 0
         )
 
-        # 3. Ensure HEARTBEAT (ID 0) stays active at 1Hz (1,000,000 us)
         self.vehicle.mav.command_long_send(
             self.vehicle.target_system, self.vehicle.target_component,
             mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
@@ -202,4 +198,4 @@ class VehicleControl:
             1000000, 
             0, 0, 0, 0, 0
         )
-        print("Stream configuration complete.")
+        logging.info("Stream configuration complete.")

@@ -1,5 +1,6 @@
 import logging
 import asyncio
+from enum import IntEnum
 from vehicleControl import VehicleControl
 from siyi_sdk import configure_logging, connect_tcp
 from siyi_sdk.models import CaptureFuncType
@@ -19,12 +20,14 @@ REBOOT_THRESHOLD = 1900
 REBOOT_CHANNEL = 9
 
 ZOOM_CHANNEL = 14
-ZOOM_CENTER_DEADZONE_THRESHOLD = 100
-ZOOM_IN = 1
-ZOOM_OUT = -1
-ZOOM_FOCUS = 0
+ZOOM_CENTER_DEADZONE_THRESHOLD = 300
 
 GIMBAL_MODE_LOCK_FOLLOW_CHANNEL = 5
+
+class ZoomState(IntEnum):
+    ZOOM_IN = 1
+    ZOOM_OUT = -1
+    ZOOM_FOCUS = 0
 
 class MainLoopManager:
     def __init__(self):
@@ -34,6 +37,9 @@ class MainLoopManager:
         self.current_rc_map = None
         self.rc_map_available = asyncio.Event()
 
+        self.lock_mode_state = None
+        self.zoom_sate = ZoomState.ZOOM_FOCUS
+
     async def start(self):
         connect_result = self.vehicle.connect(self.connection_string, baud=115200)
 
@@ -42,7 +48,7 @@ class MainLoopManager:
             return False
 
         try:
-            self.client = await connect_tcp("10.1.1.25", 37260)
+            self.client = await connect_tcp("10.2.2.25", 37260)
         except ConnectionError:
             return False
         
@@ -80,67 +86,72 @@ class MainLoopManager:
         while True:
             await self.rc_map_available.wait()
             self.rc_map_available.clear()
-
-            # ================================
-            yaw = self._get_expo_value(self.current_rc_map.get(YAW_CHANNEL))
-            pitch = self._get_expo_value(self.current_rc_map.get(PITCH_CHANNEL))
-            await self.client.rotate(yaw=yaw, pitch=pitch)
-            logging.info(f'pitch: {pitch}, yaw={yaw}')
-
-            # ================================
-            retract = self._get_on_off_switch(self.current_rc_map.get(RETRACT_CHANNEL))
-            if(retract):
-                await self.client.set_attitude(0, 0)
-
-            # ================================
-            # reboot = self._get_on_off_switch(self.current_rc_map.get(REBOOT_CHANNEL), thresHold=REBOOT_THRESHOLD)
+            await self._handle_gimbal_rotation()
+            await self._handle_retract()
+            await self._handle_zoom()
+            await self._handle_lock_follow_mode()
             
-            # if(reboot):
-            #     logging.info("Rebooting gimbal ...")
-            #     try:
-            #         await self.client.soft_reboot(gimbal=True)
-            #     except TimeoutError:
-            #         logging.info("Rebooting… (no ACK — device went offline as expected)")
+            # currently dont know do we need this
+            # await self._handle_soft_reboot()
 
-            # # ================================
-            # zoom_in = self._get_on_off_switch(self.current_rc_map.get(ZOOM_CHANNEL), high=True, thresHold=CHANNEL_CENTER + ZOOM_CENTER_DEADZONE_THRESHOLD/2)
-            # zoom_out = self._get_on_off_switch(self.current_rc_map.get(ZOOM_CHANNEL), high=False, thresHold=CHANNEL_CENTER - ZOOM_CENTER_DEADZONE_THRESHOLD/2)
+    async def _handle_soft_reboot(self):
+        reboot = self._get_on_off_switch(self.current_rc_map.get(REBOOT_CHANNEL), thresHold=REBOOT_THRESHOLD)
 
-            # if(zoom_in is True):
-            #     logging.info("Zooming IN")
-            #     await self.client.manual_zoom(ZOOM_IN)
-            
-            # if(zoom_out is True):
-            #     logging.info("Zooming OUT")
-            #     await self.client.manual_zoom(ZOOM_OUT)
-            
-            # if(zoom_in is False and zoom_out is False):
-            #     logging.info("Zoom FOCUS")
-            #     await self.client.manual_zoom(ZOOM_FOCUS)
-            
-            # # ================================
-            # is_gimbal_mode_lock = self._get_on_off_switch(self.current_rc_map.get(GIMBAL_MODE_LOCK_FOLLOW_CHANNEL))
+        if(reboot):
+            logging.info("Rebooting gimbal ...")
+            try:
+                await self.client.soft_reboot(gimbal=True)
+            except TimeoutError:
+                logging.info("Rebooting… (no ACK — device went offline as expected)")
 
-            # if(is_gimbal_mode_lock):
-            #     logging.info("LOCK MODE")
-            #     await self.client.capture(CaptureFuncType.LOCK_MODE)
-            # else:
-            #     logging.info("FOLLOW MODE")
-            #     await self.client.capture(CaptureFuncType.FOLLOW_MODE)
+    async def _handle_gimbal_rotation(self):
+        yaw = self._get_expo_value(self.current_rc_map.get(YAW_CHANNEL))
+        pitch = self._get_expo_value(self.current_rc_map.get(PITCH_CHANNEL))
+        await self.client.rotate(yaw=yaw, pitch=pitch)
+        logging.info(f'pitch: {pitch}, yaw={yaw}')
+
+    async def _handle_retract(self):
+        retract = self._get_on_off_switch(self.current_rc_map.get(RETRACT_CHANNEL))
+        if(retract):
+            await self.client.set_attitude(0, 0)
+
+    async def _handle_zoom(self):
+        zoom_in = self._get_on_off_switch(self.current_rc_map.get(ZOOM_CHANNEL), high=True, thresHold=CHANNEL_CENTER + ZOOM_CENTER_DEADZONE_THRESHOLD/2)
+        zoom_out = self._get_on_off_switch(self.current_rc_map.get(ZOOM_CHANNEL), high=False, thresHold=CHANNEL_CENTER - ZOOM_CENTER_DEADZONE_THRESHOLD/2)
+
+        desired_state = ZoomState.ZOOM_FOCUS
+
+        if zoom_in:
+            self.desired_state = ZoomState.ZOOM_IN
+        elif zoom_out:
+            self.desired_state = ZoomState.ZOOM_OUT
+        
+        if(desired_state != self.zoom_sate):
+            logging.info(f"Zoom {desired_state}")
+            self.zoom_sate = desired_state
+            await self.client.manual_zoom(desired_state)
+
+    async def _handle_lock_follow_mode(self):
+        is_gimbal_mode_lock = self._get_on_off_switch(self.current_rc_map.get(GIMBAL_MODE_LOCK_FOLLOW_CHANNEL))
+        if(self.lock_mode_state is None):
+            self.lock_mode_state = is_gimbal_mode_lock
+
+        # in case its the same state, return immediately
+        if(self.lock_mode_state == is_gimbal_mode_lock):
+            return
+        
+        if(is_gimbal_mode_lock):
+            logging.info("LOCK MODE")
+            await self.client.capture(CaptureFuncType.LOCK_MODE)
+        else:
+            logging.info("FOLLOW MODE")
+            await self.client.capture(CaptureFuncType.FOLLOW_MODE)
 
     async def _watch_rc_channels(self, rc_map):
-        # logging.debug("_watch_rc_channels")
-        # if self.current_rc_map == None:
-        #     self.current_rc_map = rc_map
-        #     self.rc_map_available.set()
-        #     return
-        
-        # if(self.current_rc_map != rc_map):
-        #     self.current_rc_map = rc_map
-
-        self.current_rc_map = rc_map
-        # print(rc_map)
-        self.rc_map_available.set()
+        if(self.current_rc_map != rc_map):
+            self.current_rc_map = rc_map
+            # print(rc_map)
+            self.rc_map_available.set()
 
     def _get_expo_value(self, pwm, expo=2.0):
         """
